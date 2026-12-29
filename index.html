@@ -95,7 +95,7 @@ main{padding-bottom:64px}
   <form id="fGanti"><label>Ganti PIN</label><input id="pBaru" type="password" minlength="6" placeholder="PIN baru" autocomplete="new-password" required><input id="pUlang" type="password" placeholder="Ulangi PIN baru" autocomplete="new-password" required><button class="pri">Simpan PIN</button></form>
   <form id="fTopik"><label>Buat bilah topik</label><input id="tNama" placeholder="Nama topik" required><button class="pri">Simpan topik</button></form>
   <form id="fLayanan"><label>Buat bilah layanan</label><select id="lTopik"></select><input id="lNama" placeholder="Nama layanan" required><button class="pri">Simpan layanan</button></form>
-  <form id="fLink"><label>Buat link</label><select id="kTopik"></select><select id="kLayanan"></select><input id="kUrl" type="url" placeholder="https://drive.google.com/…" required><button class="pri">Simpan link</button></form>
+  <form id="fLink"><label>Buat link</label><select id="kTopik"></select><select id="kLayanan"></select><input id="kNama" placeholder="Nama link, mis. Google Sheet atau PDF" maxlength="100"><input id="kUrl" type="url" placeholder="https://drive.google.com/…" required><button class="pri">Simpan link</button></form>
   <div class="row" style="margin-top:10px"><button type="button" id="btnBackup" style="flex:1">Unduh cadangan</button><button type="button" id="btnRestore" style="flex:1">Pulihkan dari cadangan</button><input type="file" id="fileRestore" accept="application/json" hidden></div>
   <div class="err" id="eMsg"></div>
 </div>
@@ -162,6 +162,15 @@ async function initStore(){
 }
 
 /* ---------- tampilan ---------- */
+// data lama (satu "link") tetap terbaca
+const daftar = s => s.links || (s.link ? [{nama:"",url:s.link}] : []);
+const jenis = u => /\/spreadsheets\//.test(u) ? "Google Sheet" : /\/document\//.test(u) ? "Google Docs" : /\.pdf($|\?)/i.test(u) ? "PDF" : "Buka berkas";
+function daftarLink(s, hapus){
+  const L = daftar(s);
+  if(!L.length) return '<span class="mut">Link belum tersedia.</span>';
+  return L.map((l,i)=>'<div class="row" style="align-items:center;justify-content:space-between;margin:4px 0"><a href="'+esc(l.url)+'" target="_blank" rel="noopener noreferrer">'+esc(l.nama||jenis(l.url))+'</a>'+
+    (hapus?'<button class="dng" data-dl="'+esc(hapus)+'|'+i+'">Hapus link</button>':'')+'</div>').join("");
+}
 function render(){
   const out = $("#out");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -175,8 +184,7 @@ function render(){
     if(!hits.length) h = '<p class="mut">Berkas tidak ditemukan.</p>';
     hits.forEach(({t,s})=>{
       h += '<div class="bar" style="display:block"><b>'+esc(s.nama)+'</b> <span class="n">· '+esc(t.nama)+'</span>'+
-        (s.link ? '<div class="link" style="margin:8px 0 0"><a href="'+esc(s.link)+'" target="_blank" rel="noopener noreferrer">Buka berkas di Google Drive</a></div>'
-                : '<div class="mut" style="margin-top:6px">Link belum tersedia.</div>')+'</div>';
+        '<div class="link" style="margin:8px 0 0">'+daftarLink(s)+'</div></div>';
     });
   } else {
     if(!topics.length) h = '<p class="mut">Belum ada topik.'+(editMode?'':' Masuk ke mode edit untuk menambahkan.')+'</p>';
@@ -191,9 +199,7 @@ function render(){
           const so = openSvc===s.id;
           h += '<div class="row"><button class="bar" data-s="'+esc(s.id)+'"><span>'+esc(s.nama)+'</span><span class="n">'+(so?'▴':'▾')+'</span></button>'+
             (editMode?'<button class="dng" data-ds="'+esc(t.id)+'|'+esc(s.id)+'">Hapus</button>':'')+'</div>';
-          if(so) h += '<div class="link">'+(s.link
-            ? '<a href="'+esc(s.link)+'" target="_blank" rel="noopener noreferrer">Buka berkas di Google Drive</a>'
-            : '<span class="mut">Link belum tersedia.</span>')+'</div>';
+          if(so) h += '<div class="link">'+daftarLink(s, editMode ? t.id+'|'+s.id : '')+'</div>';
         });
         h += '</div>';
       }
@@ -260,6 +266,11 @@ $("#out").addEventListener("click", async e=>{
   if(b.dataset.t){ openTopic = openTopic===b.dataset.t ? null : b.dataset.t; openSvc = null; render(); }
   else if(b.dataset.s){ openSvc = openSvc===b.dataset.s ? null : b.dataset.s; render(); }
   else if(b.dataset.dt){ if(b.dataset.armed){ await delTopic(b.dataset.dt).catch(err=>msg(gagal(err))); } else { b.dataset.armed=1; b.textContent="Yakin?"; } }
+  else if(b.dataset.dl){
+    if(!b.dataset.armed){ b.dataset.armed=1; b.textContent="Yakin?"; return; }
+    const [tid,sid,i] = b.dataset.dl.split("|"); const t = topics.find(x=>x.id===tid); if(!t) return;
+    await putTopic({...t, layanan:t.layanan.map(s=>s.id===sid?{id:s.id, nama:s.nama, links:daftar(s).filter((_,n)=>n!==+i)}:s)}).catch(err=>msg(gagal(err)));
+  }
   else if(b.dataset.ds){
     if(!b.dataset.armed){ b.dataset.armed=1; b.textContent="Yakin?"; return; }
     const [tid,sid] = b.dataset.ds.split("|"); const t = topics.find(x=>x.id===tid); if(!t) return;
@@ -278,7 +289,7 @@ $("#fTopik").addEventListener("submit", async e=>{
 $("#fLayanan").addEventListener("submit", async e=>{
   e.preventDefault(); const t = topics.find(x=>x.id===$("#lTopik").value); const nama = $("#lNama").value.trim();
   if(!t) return msg("Buat topik lebih dulu."); if(!nama) return;
-  try{ await putTopic({...t, layanan:[...t.layanan, {id:uid("s"), nama, link:""}]}); $("#lNama").value=""; msg("Layanan dibuat.", true); }
+  try{ await putTopic({...t, layanan:[...t.layanan, {id:uid("s"), nama, links:[]}]}); $("#lNama").value=""; msg("Layanan dibuat.", true); }
   catch(err){ msg(gagal(err)); }
 });
 $("#kTopik").addEventListener("change", ()=>fillSvc());
@@ -287,7 +298,10 @@ $("#fLink").addEventListener("submit", async e=>{
   const url = $("#kUrl").value.trim();
   if(!t || !sid) return msg("Pilih topik dan layanan lebih dulu.");
   if(!/^https:\/\//i.test(url)) return msg("Link harus diawali https://");
-  try{ await putTopic({...t, layanan:t.layanan.map(s=>s.id===sid?{...s, link:url}:s)}); $("#kUrl").value=""; msg("Link tersimpan.", true); }
+  const s0 = t.layanan.find(s=>s.id===sid);
+  if(s0 && daftar(s0).some(l=>l.url===url)) return msg("Link itu sudah ada di layanan ini.");
+  const nama = $("#kNama").value.trim();
+  try{ await putTopic({...t, layanan:t.layanan.map(s=>s.id===sid?{id:s.id, nama:s.nama, links:[...daftar(s), {nama,url}]}:s)}); openTopic=t.id; openSvc=sid; render(); $("#kUrl").value=$("#kNama").value=""; msg("Link ditambahkan.", true); }
   catch(err){ msg(gagal(err)); }
 });
 
@@ -306,7 +320,7 @@ $("#fileRestore").addEventListener("change", async e=>{
     if(!Array.isArray(data)) throw 0;
     const rows = data.map((t,i)=>({
       id:String(t.id||uid("t")), nama:String(t.nama||"").slice(0,200), urut:Number(t.urut)||Date.now()+i,
-      layanan:(Array.isArray(t.layanan)?t.layanan:[]).map(s=>({id:String(s.id||uid("s")), nama:String(s.nama||"").slice(0,200), link:/^https:\/\//i.test(s.link||"")?String(s.link):""}))
+      layanan:(Array.isArray(t.layanan)?t.layanan:[]).map(s=>({id:String(s.id||uid("s")), nama:String(s.nama||"").slice(0,200), links:daftar(s).filter(l=>/^https:\/\//i.test(l.url||"")).map(l=>({nama:String(l.nama||"").slice(0,100), url:String(l.url)}))}))
     })).filter(t=>t.nama);
     if(!rows.length) throw 0;
     await aksi("simpan",rows); gabung(rows);
